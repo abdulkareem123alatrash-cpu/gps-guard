@@ -9,7 +9,7 @@ The questions are the same as in my degree project: how manipulated sensor data 
 ## Roadmap
 
 - [x] **Step 1:** simulator: realistic drives, GPS noise, harmless disturbances, seven attacks, a labelled dataset
-- [ ] Step 2: rule-based detector: physics checks and GPS vs taximeter distance
+- [x] **Step 2:** rule-based detector: physics checks and GPS vs taximeter, evaluated on unseen cars
 - [ ] Step 3: machine learning: features per time window, Random Forest vs Isolation Forest, split by car and day
 - [ ] Step 4: live in TaxiFlow: alarms in traffic control, flagged receipts
 - [ ] Step 5: results page, write-up and final README
@@ -60,7 +60,7 @@ The questions are the same as in my degree project: how manipulated sensor data 
 | **Inflate:** zigzag sideways on a customer trip | Longer GPS distance on the receipt | 10–60 m of zigzag |
 | **Time shift:** the true track, but late | Hides where the car is now | 10–120 s |
 
-- **Two kinds of spoofing tool.** Half the attacks use a *naive* tool that reports speed 0 and the same accuracy every time, as many mock-location apps do. The other half use a *careful* tool with believable speed and accuracy. A detector must not rely on the naive tool's fingerprint alone.
+- **Two kinds of spoofing tool.** Half the attacks use a *naive* tool that reports speed 0 and the same accuracy every time, as many mock-location apps do. The other half use a *careful* tool with believable speed and accuracy, which also eases an offset, replay or time shift in and out over 20–60 s instead of jumping. A detector must not rely on the naive tool's fingerprint or on a sudden hop.
 - **The taximeter is never spoofed,** since it is the car's own hardware.
 
 ### The dataset
@@ -89,12 +89,70 @@ That makes 923,213 reports and 268 attacks. The normal reports include 13,594 mu
 - the answer: `label`, `attack_id`, `attack_strength`, `naive_tool`
 - the truth, for evaluation only and never as input to a detector: `true_lat`, `true_lon`
 
+## Step 2: a rule-based detector
+
+[`gpsguard/rules.py`](gpsguard/rules.py) checks every report against physics and against the taximeter, the one sensor a driver can't spoof. Every rule looks only at the past, so the same code can run live in TaxiFlow, and every alarm comes with a reason a traffic controller understands, for example *"GPS hoppade 1480 m som bilen inte körde"*.
+
+| Rule | The question it asks | Meant for |
+|---|---|---|
+| **hop** | Did the GPS jump further than the taximeter counted in the same seconds? | jump, offset, replay |
+| **frozen** | Has the position stayed *exactly* the same for 8 reports? | naive freeze |
+| **tool** | The same accuracy 12 times in a row, or "standing still" while the taximeter runs? | naive tools |
+| **farther** | Has the GPS moved further in a straight line than the car drove in 2 minutes? | drift, replay |
+| **longer** | Is the GPS path more than 25 % (+120 m) longer than the distance driven? | inflate |
+| **still** | Is the taximeter running while the GPS hardly moves? | freeze, replay |
+| **lag** | Does the GPS speed follow the taximeter's speed, but late? This is checked by cross-correlating the two speed profiles. | time shift |
+| **mismatch** | Do the two speed profiles not match at any lag? | replay |
+
+- **Margins use the phone's own accuracy estimate,** so multipath bursts that the phone knows about don't trigger alarms.
+- **Path length uses a dead band,** so a standing car's jitter doesn't count as driving.
+
+### Results on cars the thresholds never saw
+
+The thresholds were set from physics and checked on cars 1–6. All numbers below are from **cars 7–12**: 259 hours of driving with 134 attacks.
+
+| | Rules |
+|---|---:|
+| Attacks caught | **94.0 %** |
+| Median time to first alarm | 12 s |
+| False alarms per hour | **0.027** (7 in 259 h: 3 garage exits, 3 with no disturbance, 1 multipath) |
+| False alarms per hour, same cars with no attacks at all | 0.015 (4 in 259 h) |
+| Report-level precision / recall | 0.70 / 0.69 |
+
+0.027 false alarms per hour is about one per car per week of full-time driving. Precision and recall per report are lower than the attack-level numbers, because most rules need a few reports before they fire, and the end of a slow attack looks normal.
+
+![Share of attacks caught per kind, naive vs careful tool](docs/figures/rules_detection.png)
+
+**How weak an attack can the rules catch?** In a controlled experiment, each attack was inserted 40 times per strength and tool at random places in the test cars' clean drives:
+
+![Detection rate against attack strength for six attacks, naive vs careful tool](docs/figures/rules_strength.png)
+
+**What the rules do well:**
+- **The naive tool is always caught,** by its fingerprint. That is the easy part.
+- **Careful attacks are caught when they are strong enough:**
+  - teleports of 100 m or more: 100 %
+  - freezes of 30 s or more: 98–100 %
+  - time shifts of 20 s or more: 100 %
+  - drift from 0.6 m/s: 90 % or more
+  - replays: 100 %
+
+**What they miss, with the careful tool:**
+- **Small offsets:** under 50 m, almost never caught, and 80–88 % from 100 m. A parallel track that moves exactly like the car, just beside it, breaks no physics. Only a map can tell that it is off the road.
+- **Gentle zigzag:** under 20 m, not caught, and about half at 40–60 m. The dead band that keeps standing cars quiet also hides small zigzags.
+- **Slow drift sideways while driving straight:** the straight-line distance hardly changes, so under 0.3 m/s it is not seen. There is a test that documents this blind spot.
+- **Time shifts under 10 s,** which is within the speed profiles' own noise.
+
+These are the targets for step 3: can machine learning, with many small signals combined, see what single rules can't?
+
+**A bug found on the way:** the first version smoothed positions over the last three reports. Across a 24-second gap at 95 km/h that mixed points 600 m apart and looked like a jump, which gave 1.2 false alarms per hour. The rules now use raw positions with accuracy margins, and a regression test drives through a gap.
+
 ## Try it
 
 ```cmd
 pip install -r requirements-dev.txt
 python scripts/generate_dataset.py
 python scripts/make_figures.py
+python scripts/evaluate_rules.py
 pytest -q
 ```
 
@@ -110,9 +168,12 @@ gpsguard/
 ├── gps.py        phone reports, noise, multipath, outages, taximeter
 ├── attacks.py    the seven attacks and how they are planned
 ├── dataset.py    many cars and days, summary, save and load
+├── rules.py      the rule-based detector
+├── evaluate.py   honest scoring, the strength experiment
 └── plots.py      the figures in docs/figures/
-scripts/          generate_dataset.py, make_figures.py
-tests/            pytest: driving physics, noise, every attack, reproducibility
+scripts/          generate_dataset.py, make_figures.py, evaluate_rules.py
+results/          rules.json, rules_sweep.csv
+tests/            pytest: driving physics, noise, every attack, every rule, scoring
 ```
 
 ## Design decisions

@@ -1,0 +1,119 @@
+{
+  "thresholds": {
+    "hop_margin_m": 50.0,
+    "hop_accuracy_factor": 3.0,
+    "frozen_reports": 8,
+    "same_accuracy_reports": 12,
+    "standing_window_s": 30.0,
+    "standing_speed_kmh": 2.0,
+    "standing_odometer_m": 100.0,
+    "window_s": 120.0,
+    "farther_margin_m": 60.0,
+    "farther_share": 0.1,
+    "longer_share": 0.25,
+    "longer_margin_m": 120.0,
+    "still_odometer_m": 200.0,
+    "still_share": 0.3,
+    "lag_window_s": 180,
+    "lag_max_s": 150,
+    "lag_min_s": 10,
+    "lag_correlation": 0.85,
+    "lag_gain": 0.25,
+    "mismatch_correlation": 0.3,
+    "moving_mps": 4.0,
+    "moving_std_mps": 1.5,
+    "check_every_s": 10
+  },
+  "test_hours": 258.6,
+  "test_attacks": 134,
+  "caught_share": 0.9403,
+  "false_alarms_per_hour": 0.0271,
+  "false_alarms_by_cause": {
+    "outage": 3,
+    "nothing": 3,
+    "multipath": 1
+  },
+  "clean_hours": 258.6,
+  "clean_false_alarms_per_hour": 0.0155,
+  "clean_false_alarms": 4,
+  "median_delay_s": 12.6,
+  "per_kind": {
+    "drift": {
+      "attacks": 16,
+      "caught": 0.938,
+      "median_delay_s": 15.9
+    },
+    "freeze": {
+      "attacks": 20,
+      "caught": 1.0,
+      "median_delay_s": 16.1
+    },
+    "inflate": {
+      "attacks": 15,
+      "caught": 0.933,
+      "median_delay_s": 18.9
+    },
+    "jump": {
+      "attacks": 15,
+      "caught": 1.0,
+      "median_delay_s": 0.0
+    },
+    "offset": {
+      "attacks": 25,
+      "caught": 0.8,
+      "median_delay_s": 0.0
+    },
+    "replay": {
+      "attacks": 19,
+      "caught": 1.0,
+      "median_delay_s": 3.8
+    },
+    "time_shift": {
+      "attacks": 24,
+      "caught": 0.958,
+      "median_delay_s": 40.0
+    }
+  },
+  "per_tool": {
+    "drift": {
+      "careful": 0.833,
+      "naive": 1.0
+    },
+    "freeze": {
+      "careful": 1.0,
+      "naive": 1.0
+    },
+    "inflate": {
+      "careful": 0.889,
+      "naive": 1.0
+    },
+    "jump": {
+      "careful": 1.0,
+      "naive": 1.0
+    },
+    "offset": {
+      "careful": 0.545,
+      "naive": 1.0
+    },
+    "replay": {
+      "careful": 1.0,
+      "naive": 1.0
+    },
+    "time_shift": {
+      "careful": 0.923,
+      "naive": 1.0
+    }
+  },
+  "rules_in_caught_attacks": {
+    "hop": 105,
+    "frozen": 10,
+    "tool": 69,
+    "farther": 97,
+    "longer": 86,
+    "still": 30,
+    "lag": 26,
+    "mismatch": 53
+  },
+  "report_precision": 0.691,
+  "report_recall": 0.688
+}

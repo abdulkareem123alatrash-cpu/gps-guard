@@ -19,8 +19,9 @@ a detector can later be measured on weak and strong versions of the same attack:
 
 Spoofing tools differ. Half the attacks use a *naive* tool (speed 0 and the
 same accuracy in every report, as many mock-location apps do); the other half
-use a *careful* tool that reports believable speed and accuracy. A detector
-must not rely on the naive tool's fingerprint alone.
+use a *careful* tool that reports believable speed and accuracy, and eases an
+offset, replay or time shift in and out over 20–60 s instead of jumping. A
+detector must not rely on the naive tool's fingerprint or a sudden hop.
 
 The taximeter is the car's own hardware, so attacks never change it.
 """
@@ -116,6 +117,15 @@ def apply_attack(df: pd.DataFrame, attack: Attack, rng: np.random.Generator, att
         fx = np.interp(src_t, t, x)
         fy = np.interp(src_t, t, y)
         s = float(np.min(dist))                         # how far the replay starts from the truth
+
+    # A careful tool eases in and out over 20–60 s instead of jumping, so there is no
+    # tell-tale hop at the start and end (a teleport stays abrupt: that is the point of it)
+    if not attack.naive_tool and attack.kind in ("offset", "replay", "time_shift"):
+        ramp = rng.uniform(20, 60)
+        elapsed, left = tw - tw[0], tw[-1] - tw
+        blend = np.clip(np.minimum(elapsed, left) / ramp, 0, 1)
+        fx = x[idx] + (fx - x[idx]) * blend
+        fy = y[idx] + (fy - y[idx]) * blend
 
     # Speed and accuracy the tool reports
     if attack.naive_tool:

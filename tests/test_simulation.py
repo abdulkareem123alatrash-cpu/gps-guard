@@ -183,7 +183,9 @@ def test_freeze_stops_the_position(clean):
 def test_time_shift_reports_where_the_car_was_earlier(clean):
     base, out, window = attacked(clean, "time_shift", 45)
     t = base.t.to_numpy()
-    for i in np.flatnonzero(window.to_numpy())[5::20]:
+    inside = np.flatnonzero(window.to_numpy())
+    middle = inside[(t[inside] > t[inside[0]] + 60) & (t[inside] < t[inside[-1]] - 60)]   # past the easing in/out
+    for i in middle[::10]:
         earlier = np.argmin(np.abs(t - (t[i] - 45)))
         assert moved_m(out.iloc[[i]], base.iloc[[earlier]]).iloc[0] < 60
 
@@ -195,6 +197,14 @@ def test_inflate_makes_the_gps_distance_longer(clean):
         x, y = geo.to_xy(df.lat.to_numpy(), df.lon.to_numpy())
         return np.hypot(np.diff(x), np.diff(y)).sum()
     assert length(out[window]) > 1.1 * length(base[window])
+
+
+def test_a_careful_tool_eases_in_instead_of_jumping(clean):
+    base, out, window = attacked(clean, "offset", 300, naive=False)
+    moved = moved_m(out[window], base[window]).to_numpy()
+    assert moved[0] < 30 and moved.max() > 280               # starts near the truth, reaches the full offset
+    _, naive, window = attacked(clean, "offset", 300, naive=True)
+    assert moved_m(naive[window], base[window]).iloc[0] > 280  # the naive tool jumps at once
 
 
 def test_the_naive_tool_leaves_a_fingerprint_the_careful_one_does_not(clean):

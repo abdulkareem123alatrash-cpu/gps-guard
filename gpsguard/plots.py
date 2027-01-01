@@ -167,3 +167,65 @@ def attack_gallery(clean: pd.DataFrame, path, seed: int = 7):
     fig.suptitle("Sju sätt att förfalska GPS", fontweight="bold", color=INK, x=0.02, ha="left")
     fig.savefig(path)
     plt.close(fig)
+
+
+# ---------- Step 2: results ----------
+
+TOOL_NAMES = {True: "Slarvigt verktyg", False: "Noggrant verktyg"}
+TOOL_COLORS = {True: REPORTED, False: ATTACKED}
+STRENGTH_LABEL = {"jump": "hopp (m)", "offset": "förskjutning (m)", "drift": "drift (m/s)", "freeze": "fryst (s)",
+                  "inflate": "sicksack (m)", "time_shift": "eftersläpning (s)"}
+
+
+def detection_by_kind(per_tool: pd.DataFrame, path, title: str):
+    """Share of attacks caught per kind, naive vs careful tool (horizontal grouped bars)."""
+    kinds = [k for k in ["jump", "offset", "drift", "replay", "freeze", "inflate", "time_shift"] if k in per_tool.index]
+    fig, ax = plt.subplots(figsize=(8, 4.6))
+    ypos = np.arange(len(kinds))
+    h = 0.36
+    for j, naive in enumerate((True, False)):
+        vals = [100 * per_tool.loc[k, naive] if naive in per_tool.columns and not np.isnan(per_tool.loc[k, naive]) else np.nan
+                for k in kinds]
+        y = ypos + (j - 0.5) * (h + 0.04)
+        ax.barh(y, vals, height=h, color=TOOL_COLORS[naive], label=TOOL_NAMES[naive])
+        for yy, v in zip(y, vals):
+            if not np.isnan(v):
+                ax.text(v + 1.5, yy, f"{v:.0f} %", va="center", fontsize=8.5, color=INK)
+    ax.set_yticks(ypos, [NAMES_SV[k] for k in kinds])
+    ax.invert_yaxis()
+    ax.set_xlim(0, 112)
+    ax.set_xticks([0, 25, 50, 75, 100], ["0 %", "25 %", "50 %", "75 %", "100 %"])
+    ax.grid(axis="y", visible=False)
+    ax.set_axisbelow(True)
+    ax.set_title(title, loc="left", pad=28)
+    ax.legend(loc="lower left", bbox_to_anchor=(0, 1.0), ncol=2, fontsize=9, borderaxespad=0.2)
+    fig.savefig(path)
+    plt.close(fig)
+
+
+def strength_curves(sweep: pd.DataFrame, path, title: str):
+    """Detection rate against attack strength, one small chart per attack, naive vs careful."""
+    kinds = list(dict.fromkeys(sweep.kind))
+    fig, axes = plt.subplots(2, 3, figsize=(12, 6.6), sharey=True)
+    for ax, kind in zip(axes.flat, kinds):
+        part = sweep[sweep.kind == kind]
+        levels = sorted(part.strength.unique())
+        xs = np.arange(len(levels))
+        for naive in (True, False):
+            rate = [100 * part[(part.strength == s) & (part.naive_tool == naive)].caught.mean() for s in levels]
+            ax.plot(xs, rate, color=TOOL_COLORS[naive], lw=2, marker="o", ms=5, label=TOOL_NAMES[naive])
+        ax.set_xticks(xs, [f"{s:g}" for s in levels])
+        ax.set_xlabel(STRENGTH_LABEL[kind])
+        ax.set_title(NAMES_SV[kind], loc="left")
+        ax.set_ylim(-4, 104)
+        ax.set_yticks([0, 50, 100], ["0 %", "50 %", "100 %"])
+    for ax in axes.flat[len(kinds):]:
+        ax.axis("off")
+    axes.flat[0].legend(loc="lower right", fontsize=8.5)
+    n = int(sweep.groupby(["kind", "strength", "naive_tool"]).size().min())
+    fig.suptitle(title, fontweight="bold", color=INK, x=0.02, ha="left")
+    fig.text(0.02, 0.005, f"Varje punkt: {n} attacker inlagda på slumpade ställen i testbilarnas rena körningar.",
+             color=MUTED, fontsize=9)
+    fig.tight_layout(rect=(0, 0.02, 1, 0.97))
+    fig.savefig(path)
+    plt.close(fig)
