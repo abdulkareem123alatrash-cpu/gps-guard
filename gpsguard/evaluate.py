@@ -8,9 +8,12 @@ raising an alarm scores 96 %. What traffic control cares about instead:
     while it runs or within 60 s after it ends (window-based rules need a moment).
   * Delay: seconds from the attack's start to the first alarm.
   * False alarms per hour: alarm episodes (alarms less than 30 s apart merged into
-    one) that have nothing to do with an attack. Anything up to 3 minutes after an
-    attack still counts as caused by it – the longest rule looks back 3 minutes.
+    one) that have nothing to do with an attack. Anything up to 6 minutes after an
+    attack still counts as caused by it – the speed check looks back that far
+    (a 3-minute window, shifted by up to 2.5 minutes).
     Each false alarm is put down to its cause: multipath, an outage, or nothing.
+  * The share of normal time under alarm – so a detector can't hide many false
+    alarms in a few endless ones.
 
 Scores are split by attack kind, by strength, and by tool (naive or careful).
 Thresholds are set on the development cars (1–6); the numbers that matter are
@@ -25,7 +28,7 @@ from .rules import RULES
 DEV_CARS = range(1, 7)
 TEST_CARS = range(7, 13)
 CAUGHT_AFTER_S = 60
-CAUSED_AFTER_S = 180
+CAUSED_AFTER_S = 360          # the speed check looks back up to 3 min + 2.5 min lag + smoothing
 MERGE_GAP_S = 30
 
 
@@ -76,14 +79,19 @@ def score(df: pd.DataFrame) -> dict:
         by_rules.append([r for r in RULES if window[f"rule_{r}"].any()])
     att["caught"], att["delay_s"], att["rules"] = caught, delay, by_rules
 
-    # Which alarm episodes have nothing to do with an attack?
+    # Which alarms have nothing to do with an attack? Alarm reports inside an attack's
+    # window (10 s before to 6 min after) are set aside first; only the rest is merged
+    # into false-alarm episodes. (Merging first would let one alarm that never stops
+    # hide all its false alarms inside an episode that happens to touch an attack.)
+    related = np.zeros(len(df), dtype=bool)
+    keys = (df.car_id.to_numpy(), df.day.to_numpy(), df.t.to_numpy())
+    for a in att.itertuples():
+        related |= (keys[0] == a.car_id) & (keys[1] == a.day) & (keys[2] >= a.start - 10) & (keys[2] <= a.end + CAUSED_AFTER_S)
+    alarm = df.alarm.to_numpy(bool)
+    normal_alarm_share = float(alarm[~related].mean()) if (~related).any() else 0.0
     false_eps = []
     benign = df[df.benign != ""]
-    for e in eps.itertuples():
-        mine = att[(att.car_id == e.car_id) & (att.day == e.day)]
-        related = ((e.end >= mine.start - 10) & (e.start <= mine.end + CAUSED_AFTER_S)).any()
-        if related:
-            continue
+    for e in episodes(df[~related]).itertuples():
         near = benign[(benign.car_id == e.car_id) & (benign.day == e.day)
                       & (benign.t >= e.start - 30) & (benign.t <= e.end + 30)].benign
         cause = near.mode().iloc[0] if len(near) else "nothing"
@@ -108,6 +116,7 @@ def score(df: pd.DataFrame) -> dict:
         "per_kind": per_kind, "per_tool": per_tool,
         "caught_share": float(att.caught.mean()) if len(att) else float("nan"),
         "false_per_hour": len(false_eps) / hours,
+        "normal_alarm_share": normal_alarm_share,
         "false_by_cause": false_eps.cause.value_counts().to_dict(),
         "rule_false": rule_false, "rule_caught": rule_caught,
         "report_precision": tp / max(tp + fp, 1), "report_recall": tp / max(tp + fn, 1),
@@ -171,10 +180,13 @@ def sweep(clean_days: list[pd.DataFrame], detector, repeats: int = 40, seed: int
                     if not (hit.attack_id == 1).any():
                         continue
                     result = detector(hit)
-                    after = result.alarm.to_numpy() & (hit.t.to_numpy() >= start)
-                    caught = bool(after.any())
-                    delay = float(hit.t.to_numpy()[after].min() - start) if caught else np.nan
-                    rows.append({"kind": kind, "strength": strength, "naive_tool": naive,
-                                 "caught": caught, "delay_s": delay})
+                    # A detector returns its frame (with `alarm`) or several alarms by name
+                    results = result if isinstance(result, dict) else {"rules": result.alarm.to_numpy()}
+                    for name, alarm in results.items():
+                        after = np.asarray(alarm, dtype=bool) & (hit.t.to_numpy() >= start)
+                        caught = bool(after.any())
+                        delay = float(hit.t.to_numpy()[after].min() - start) if caught else np.nan
+                        rows.append({"detector": name, "kind": kind, "strength": strength, "naive_tool": naive,
+                                     "caught": caught, "delay_s": delay})
                     done += 1
     return pd.DataFrame(rows)

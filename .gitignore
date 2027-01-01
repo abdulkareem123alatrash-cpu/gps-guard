@@ -10,3 +10,5 @@ data/
 .vscode/
 .idea/
 .DS_Store
+# Trained models: rebuilt by python scripts/train_ml.py
+models/

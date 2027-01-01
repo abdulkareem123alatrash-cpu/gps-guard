@@ -132,9 +132,7 @@ def apply_attack(df: pd.DataFrame, attack: Attack, rng: np.random.Generator, att
         speed = np.zeros(len(idx))
         accuracy = np.full(len(idx), float(rng.choice([3.0, 5.0, 10.0])))
     else:
-        step = np.hypot(np.diff(fx, prepend=fx[0]), np.diff(fy, prepend=fy[0]))
-        dt = np.maximum(np.diff(tw, prepend=tw[0] - 1), 0.5)
-        speed = np.clip(step / dt + rng.normal(0, 0.4, len(idx)), 0, None) * 3.6
+        speed = careful_speed(tw, fx, fy, rng)
         accuracy = np.clip(rng.normal(5.0, 1.2, len(idx)), 3.0, 12.0)
 
     lat, lon = to_latlon(fx, fy)
@@ -147,6 +145,33 @@ def apply_attack(df: pd.DataFrame, attack: Attack, rng: np.random.Generator, att
     df.loc[idx, "attack_strength"] = round(s, 2)
     df.loc[idx, "naive_tool"] = attack.naive_tool
     return df
+
+
+def careful_speed(t: np.ndarray, x: np.ndarray, y: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """The speed a careful tool reports (km/h): from its fake track smoothed over ~15 s, like an
+    app playing back a planned route, with Doppler-like noise. (Speed taken straight from noisy
+    positions would jump around far more than a real phone's – an unrealistic giveaway.)"""
+    if len(t) < 2:
+        return np.zeros(len(t))
+    # Velocity = slope of a straight-line fit of position against time over ±7.5 s
+    # (a plain moving average jumps whenever a report enters or leaves the window)
+    tc = t - t[0]
+
+    def sums(v):
+        return np.concatenate([[0.0], np.cumsum(v)])
+    lo = np.searchsorted(t, t - 7.5)
+    hi = np.searchsorted(t, t + 7.5, side="right")
+    n = np.maximum(hi - lo, 1).astype(float)
+    st, stt = sums(tc), sums(tc * tc)
+    mt = (st[hi] - st[lo]) / n
+    var_t = np.maximum((stt[hi] - stt[lo]) / n - mt ** 2, 1e-6)
+
+    def slope(v):
+        sv, stv = sums(v), sums(tc * v)
+        return ((stv[hi] - stv[lo]) / n - mt * (sv[hi] - sv[lo]) / n) / var_t
+    v = np.hypot(slope(x - x[0]), slope(y - y[0]))
+    noisy = np.where(v < 0.5, np.abs(rng.normal(0, 0.25, len(t))), v + rng.normal(0, 0.4, len(t)))
+    return np.clip(noisy, 0, None) * 3.6
 
 
 def plan_attacks(df: pd.DataFrame, rng: np.random.Generator, share: float = 0.3,

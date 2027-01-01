@@ -229,3 +229,66 @@ def strength_curves(sweep: pd.DataFrame, path, title: str):
     fig.tight_layout(rect=(0, 0.02, 1, 0.97))
     fig.savefig(path)
     plt.close(fig)
+
+
+# ---------- Step 3: machine learning ----------
+
+DETECTOR_NAMES = {"rules": "Regler", "forest": "Random Forest", "isolation": "Isolation Forest", "combined": "Regler + Random Forest"}
+DETECTOR_COLORS = {"rules": "#257de0", "forest": "#f47230", "isolation": "#00b894", "combined": "#f2a600"}
+DETECTOR_STYLE = {"rules": "-", "forest": "-", "isolation": "-", "combined": "--"}
+
+
+def detector_strength_curves(sweep: pd.DataFrame, path, title: str, naive: bool = False):
+    """Detection rate against strength per attack, one line per detector (careful tool by default)."""
+    part = sweep[sweep.naive_tool == naive]
+    kinds = list(dict.fromkeys(part.kind))
+    fig, axes = plt.subplots(2, 3, figsize=(12, 6.8), sharey=True)
+    for ax, kind in zip(axes.flat, kinds):
+        k = part[part.kind == kind]
+        levels = sorted(k.strength.unique())
+        xs = np.arange(len(levels))
+        for name in ["rules", "forest", "isolation", "combined"]:
+            d = k[k.detector == name]
+            if d.empty:
+                continue
+            rate = [100 * d[d.strength == s].caught.mean() for s in levels]
+            ax.plot(xs, rate, DETECTOR_STYLE[name], color=DETECTOR_COLORS[name], lw=2, marker="o", ms=4.5,
+                    label=DETECTOR_NAMES[name])
+        ax.set_xticks(xs, [f"{s:g}" for s in levels])
+        ax.set_xlabel(STRENGTH_LABEL[kind])
+        ax.set_title(NAMES_SV[kind], loc="left")
+        ax.set_ylim(-4, 104)
+        ax.set_yticks([0, 50, 100], ["0 %", "50 %", "100 %"])
+    for ax in axes.flat[len(kinds):]:
+        ax.axis("off")
+    handles, labels = axes.flat[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="upper right", ncol=4, fontsize=9, bbox_to_anchor=(0.99, 0.985))
+    n = int(part.groupby(["detector", "kind", "strength"]).size().min())
+    fig.suptitle(title, fontweight="bold", color=INK, x=0.02, ha="left")
+    fig.text(0.02, 0.005, f"Noggrant verktyg. Varje punkt: {n} attacker på slumpade ställen i testbilarnas rena körningar. "
+             "Alla detektorer har samma falsklarmsbudget.", color=MUTED, fontsize=9)
+    fig.tight_layout(rect=(0, 0.02, 1, 0.93))
+    fig.savefig(path)
+    plt.close(fig)
+
+
+FEATURE_GROUPS_SV = [
+    ("sig_", "Regelns mätvärde: "), ("value_", "Regelns värde: "), ("rule_", "Regel: "),
+]
+
+
+def importance_chart(importance: pd.Series, path, title: str, top: int = 12):
+    """The features that matter most (permutation importance), one bar each."""
+    imp = importance.sort_values(ascending=False).head(top)[::-1]
+    fig, ax = plt.subplots(figsize=(8, 0.42 * top + 1.2))
+    ax.barh(np.arange(len(imp)), imp.values, color=REPORTED, height=0.62)
+    ax.set_yticks(np.arange(len(imp)), imp.index, fontsize=9)
+    for yy, v in enumerate(imp.values):
+        ax.text(v, yy, f"  {v:.3f}", va="center", fontsize=8.5, color=INK)
+    ax.set_xlabel("minskning av average precision när egenskapen blandas om")
+    ax.grid(axis="y", visible=False)
+    ax.set_axisbelow(True)
+    ax.set_title(title, loc="left")
+    ax.set_xlim(0, imp.max() * 1.18)
+    fig.savefig(path)
+    plt.close(fig)

@@ -10,7 +10,7 @@ The questions are the same as in my degree project: how manipulated sensor data 
 
 - [x] **Step 1:** simulator: realistic drives, GPS noise, harmless disturbances, seven attacks, a labelled dataset
 - [x] **Step 2:** rule-based detector: physics checks and GPS vs taximeter, evaluated on unseen cars
-- [ ] Step 3: machine learning: features per time window, Random Forest vs Isolation Forest, split by car and day
+- [x] **Step 3:** machine learning: 68 features, Random Forest vs Isolation Forest vs rules, at the same false-alarm budget
 - [ ] Step 4: live in TaxiFlow: alarms in traffic control, flagged receipts
 - [ ] Step 5: results page, write-up and final README
 
@@ -60,7 +60,7 @@ The questions are the same as in my degree project: how manipulated sensor data 
 | **Inflate:** zigzag sideways on a customer trip | Longer GPS distance on the receipt | 10–60 m of zigzag |
 | **Time shift:** the true track, but late | Hides where the car is now | 10–120 s |
 
-- **Two kinds of spoofing tool.** Half the attacks use a *naive* tool that reports speed 0 and the same accuracy every time, as many mock-location apps do. The other half use a *careful* tool with believable speed and accuracy, which also eases an offset, replay or time shift in and out over 20–60 s instead of jumping. A detector must not rely on the naive tool's fingerprint or on a sudden hop.
+- **Two kinds of spoofing tool.** Half the attacks use a *naive* tool that reports speed 0 and the same accuracy every time, as many mock-location apps do. The other half use a *careful* tool with believable accuracy and a smooth speed taken from its fake track, like an app playing back a planned route. It also eases an offset, replay or time shift in and out over 20–60 s instead of jumping. A detector must not rely on the naive tool's fingerprint or on a sudden hop.
 - **The taximeter is never spoofed,** since it is the car's own hardware.
 
 ### The dataset
@@ -115,11 +115,11 @@ The thresholds were set from physics and checked on cars 1–6. All numbers belo
 |---|---:|
 | Attacks caught | **94.0 %** |
 | Median time to first alarm | 12 s |
-| False alarms per hour | **0.027** (7 in 259 h: 3 garage exits, 3 with no disturbance, 1 multipath) |
-| False alarms per hour, same cars with no attacks at all | 0.015 (4 in 259 h) |
-| Report-level precision / recall | 0.70 / 0.69 |
+| False alarms per hour | **0.015** (4 in 259 h: 3 garage exits, 1 multipath) |
+| False alarms per hour, same cars with no attacks at all | 0.015 |
+| Report-level precision / recall | 0.70 / 0.71 |
 
-0.027 false alarms per hour is about one per car per week of full-time driving. Precision and recall per report are lower than the attack-level numbers, because most rules need a few reports before they fire, and the end of a slow attack looks normal.
+0.015 false alarms per hour is about one per car every two weeks of full-time driving. Precision and recall per report are lower than the attack-level numbers, because most rules need a few reports before they fire, and the end of a slow attack looks normal.
 
 ![Share of attacks caught per kind, naive vs careful tool](docs/figures/rules_detection.png)
 
@@ -130,21 +130,88 @@ The thresholds were set from physics and checked on cars 1–6. All numbers belo
 **What the rules do well:**
 - **The naive tool is always caught,** by its fingerprint. That is the easy part.
 - **Careful attacks are caught when they are strong enough:**
-  - teleports of 100 m or more: 100 %
+  - teleports of 100 m or more: 95–100 %
   - freezes of 30 s or more: 98–100 %
   - time shifts of 20 s or more: 100 %
-  - drift from 0.6 m/s: 90 % or more
+  - drift from 0.6 m/s: 92 % or more
   - replays: 100 %
 
 **What they miss, with the careful tool:**
-- **Small offsets:** under 50 m, almost never caught, and 80–88 % from 100 m. A parallel track that moves exactly like the car, just beside it, breaks no physics. Only a map can tell that it is off the road.
-- **Gentle zigzag:** under 20 m, not caught, and about half at 40–60 m. The dead band that keeps standing cars quiet also hides small zigzags.
+- **Small offsets:** under 50 m, almost never caught (2–12 %), and 75–85 % from 100 m. A parallel track that moves exactly like the car, just beside it, breaks no physics. Only a map can tell that it is off the road.
+- **Gentle zigzag:** under 20 m, rarely caught (at most 18 %), and 38–60 % at 40–60 m. The dead band that keeps standing cars quiet also hides small zigzags.
 - **Slow drift sideways while driving straight:** the straight-line distance hardly changes, so under 0.3 m/s it is not seen. There is a test that documents this blind spot.
-- **Time shifts under 10 s,** which is within the speed profiles' own noise.
+- **Time shifts under 10 s** (5 % at 5 s, 50 % at 10 s), which is within the speed profiles' own noise.
 
 These are the targets for step 3: can machine learning, with many small signals combined, see what single rules can't?
 
 **A bug found on the way:** the first version smoothed positions over the last three reports. Across a 24-second gap at 95 km/h that mixed points 600 m apart and looked like a jump, which gave 1.2 false alarms per hour. The rules now use raw positions with accuracy margins, and a regression test drives through a gap.
+
+## Step 3: machine learning
+
+Can a model, weighing many weak signals together, catch what single rules miss?
+
+**Features** ([`gpsguard/features.py`](gpsguard/features.py)): 68 per report, all from the past only. A test moves the future and checks that no earlier feature changes.
+- **GPS vs taximeter** over 30 s, 60 s and 4 min: straight-line and path distance against the distance driven
+- **Speed:** the phone's reported speed against the taximeter's speed and the speed from the positions
+- **Shape:** the spread sideways from the direction of travel, and how often the track turns left-right-left
+- **The phone:** accuracy level and spread, reports per minute, gaps
+- **The rules' own measurements** from step 2
+- **Deliberately left out:** what the car was doing (phase) and where it was. In the simulation attacks only happen in some phases, so a model could learn "attacks happen on customer trips", a shortcut that would not hold in reality.
+
+**Models** ([`gpsguard/ml.py`](gpsguard/ml.py)):
+- **Random Forest:** supervised, learns from labelled attacks.
+- **Isolation Forest:** unsupervised. It is trained only on normal driving, never sees an attack, and flags anything unusual.
+- **Rules + Random Forest:** an alarm if either raises one.
+
+**A fair setup:**
+- **Three groups of cars, never mixed:** cars 1–4 train the models, cars 5–6 choose each detector's alarm threshold, cars 7–12 test.
+- **The same false-alarm budget for everyone:** each threshold is the lowest that keeps false alarms on cars 5–6 at or under 0.03 per hour and under 0.5 % of normal time. No detector can look better by raising more alarms.
+- **Smoothed scores:** a model's score is averaged over the last three reports, so one odd report doesn't raise an alarm.
+
+### Results on the test cars
+
+| Detector | Attacks caught | False alarms per hour | Median delay |
+|---|---:|---:|---:|
+| Rules (step 2) | 94.0 % | 0.015 | 12 s |
+| Random Forest | 99.3 % | 0.015 | 10 s |
+| Isolation Forest | 47.8 % | 0.035 | 82 s |
+| **Rules + Random Forest** | **99.3 %** | 0.031 | 8 s |
+
+![Detection rate against attack strength, careful tool: rules, Random Forest, Isolation Forest and both combined](docs/figures/ml_strength.png)
+
+**What machine learning adds** (careful tool, from the strength experiment):
+
+| Attack | Rules | Rules + Random Forest |
+|---|---:|---:|
+| Offset 50 m | 12 % | **72 %** |
+| Offset 100 m | 75 % | **100 %** |
+| Zigzag 20 m | 18 % | **75 %** |
+| Time shift 5 s | 5 % | **100 %** |
+| Drift 0.3 m/s | 55 % | **70 %** |
+
+- **The model found a rule I hadn't written.** Its most important signal is the gap between the phone's *reported* speed and the taximeter's speed. A time shift of only 5 s makes the phone report the speed of 5 s ago. When a car pulls away from a red light, that differs from the taximeter by up to 9 m/s. The rules never compared these two. That is a lesson in itself: the model pointed to a missing check, which is easy to add as a rule.
+- **The rules are better at teleports:** 95 % at 100 m against the forest's 52 %. The hop rule reacts to a single report, while the smoothed model needs more. This is why the combination is best: each covers the other's gaps.
+- **Isolation Forest is weak here.** Without labels it only flags the grossest attacks, such as a 1000 m jump or a 4-minute freeze. It would still be useful against an attack nobody has thought of, but it is not the main detector.
+- **Still out of reach:** offsets of 20 m (25 %), drift of 0.1 m/s and zigzags of 5 m. These are within GPS noise, and no combination of these signals can separate them. Catching them needs information the system doesn't have, such as a street map or a second GPS.
+
+![The features that matter most for the Random Forest](docs/figures/ml_importance.png)
+
+### Leakage, as in my degree project
+
+The same Random Forest, judged two ways:
+
+| Split | Average precision |
+|---|---:|
+| Random reports for training and test (neighbouring reports on both sides) | 0.998 |
+| By car: train on cars 1–6, test on cars 7–12 | 0.969 |
+
+The gap is smaller than in my degree project (97 % vs 45 %), because here every car drives the same kind of trips. It still points the same way: a random split flatters the model. All numbers in this README are by car.
+
+### Mistakes found on the way, and fixed
+
+- **An unrealistic careful tool.** It first took its speed straight from noisy positions, so the speed jumped 4 km/h between reports against a real phone's 1.5. The first model learnt to spot *my simulator*, not spoofing. The tool now reports a smooth speed, and all the numbers were rerun.
+- **A look into the future.** The speed comparison smoothed over a centred window and used the next second's position, a few seconds of the future that a live system doesn't have. Both now look only backwards, and a test guards it.
+- **A loophole in the scoring.** An alarm that never stopped could merge into one long episode that touched an attack and so count as "no false alarm". False alarms are now counted only outside attack windows, and the calibration also limits the share of normal time under alarm.
 
 ## Try it
 
@@ -153,10 +220,11 @@ pip install -r requirements-dev.txt
 python scripts/generate_dataset.py
 python scripts/make_figures.py
 python scripts/evaluate_rules.py
+python scripts/train_ml.py
 pytest -q
 ```
 
-The same `--seed` always gives exactly the same data. `--cars`, `--days`, `--hours` and `--attack-share` change its size.
+The same `--seed` gives the same data on the same computer. Across computers (Windows/Linux, other NumPy versions) the last decimals can differ, so the counts differ slightly, but the conclusions stay the same. `train_ml.py` takes about five minutes. It saves the models in `models/`, which is not in git, and the results in `results/`. `--cars`, `--days`, `--hours` and `--attack-share` change its size.
 
 ## Project structure
 
@@ -169,11 +237,13 @@ gpsguard/
 ├── attacks.py    the seven attacks and how they are planned
 ├── dataset.py    many cars and days, summary, save and load
 ├── rules.py      the rule-based detector
+├── features.py   68 features per report, from the past only
+├── ml.py         Random Forest, Isolation Forest, fair calibration, leakage check
 ├── evaluate.py   honest scoring, the strength experiment
 └── plots.py      the figures in docs/figures/
-scripts/          generate_dataset.py, make_figures.py, evaluate_rules.py
-results/          rules.json, rules_sweep.csv
-tests/            pytest: driving physics, noise, every attack, every rule, scoring
+scripts/          generate_dataset.py, make_figures.py, evaluate_rules.py, train_ml.py
+results/          rules.json, rules_sweep.csv, ml.json, ml_sweep.csv
+tests/            pytest: driving physics, noise, attacks, rules, features (no peeking ahead), scoring
 ```
 
 ## Design decisions

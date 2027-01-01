@@ -83,11 +83,18 @@ def _runs(values: np.ndarray) -> np.ndarray:
 
 
 def _moving_average(v: np.ndarray, n: int) -> np.ndarray:
+    """Mean of the last n values (trailing, so it never looks ahead)."""
     if n <= 1:
         return v
-    kernel = np.ones(n) / n
-    padded = np.concatenate([np.full(n // 2, v[0]), v, np.full(n - 1 - n // 2, v[-1])])
-    return np.convolve(padded, kernel, mode="valid")
+    cs = np.concatenate([[0.0], np.cumsum(v)])
+    idx = np.arange(1, len(v) + 1)
+    start = np.maximum(idx - n, 0)
+    return (cs[idx] - cs[start]) / (idx - start)
+
+
+def _backward_diff(v: np.ndarray) -> np.ndarray:
+    """Change since the previous second (np.gradient would peek at the next one)."""
+    return np.diff(v, prepend=v[0])
 
 
 def detect(day: pd.DataFrame, th: Thresholds | None = None) -> pd.DataFrame:
@@ -124,6 +131,8 @@ def detect(day: pd.DataFrame, th: Thresholds | None = None) -> pd.DataFrame:
     max_speed = np.array([speed[s:i + 1].max() for s, i in zip(start, range(n))])
     standing = (max_speed <= th.standing_speed_kmh) & (odo - odo[start] >= th.standing_odometer_m)
     out["tool"] = same_acc | standing
+    signals = {"unexplained_m": unexplained, "frozen_run": frozen_run.astype(float),
+               "same_accuracy_run": _runs(acc).astype(float), "standing_while_driving": standing.astype(float)}
 
     # farther / longer / still: the last two minutes, GPS against the taximeter.
     # Raw positions with the phone's accuracy as margin (smoothing across a gap in the
@@ -151,13 +160,18 @@ def detect(day: pd.DataFrame, th: Thresholds | None = None) -> pd.DataFrame:
     out["longer"] = covered & (driven >= 300) & (path > (1 + th.longer_share) * driven + th.longer_margin_m)
     value["longer"] = np.where(driven > 0, 100 * (path / np.maximum(driven, 1) - 1), 0)
     out["still"] = covered & (driven >= th.still_odometer_m) & (path < th.still_share * driven)
+    signals.update({"driven_120": driven, "moved_minus_driven_120": moved - driven,
+                    "path_minus_driven_120": path - driven})
 
     # lag / mismatch: compare speed profiles on a one-second grid
     grid = np.arange(np.ceil(t[0]), np.floor(t[-1]) + 1)
     if len(grid) > th.lag_window_s + th.lag_max_s + 2:
-        v_odo = _moving_average(np.gradient(np.interp(grid, t, odo)), 15)
-        gx, gy = np.interp(grid, t, x), np.interp(grid, t, y)
-        v_gps = _moving_average(np.hypot(np.gradient(gx), np.gradient(gy)), 15)
+        # Only reports up to each second are used: interpolation between two reports
+        # needs the later one, so the grid stops at the last report and values at a
+        # second depend on the report at or before it (step-wise, not interpolated)
+        last = np.clip(np.searchsorted(t, grid, side="right") - 1, 0, n - 1)
+        v_odo = _moving_average(_backward_diff(odo[last]), 15)
+        v_gps = _moving_average(np.hypot(_backward_diff(x[last]), _backward_diff(y[last])), 15)
         # Gaps in the reports (garages, tunnels): no speed comparison across them
         has_report = np.zeros(len(grid), dtype=bool)
         has_report[np.clip(np.searchsorted(grid, t), 0, len(grid) - 1)] = True
@@ -168,6 +182,9 @@ def detect(day: pd.DataFrame, th: Thresholds | None = None) -> pd.DataFrame:
         lag_flag = np.zeros(len(grid), dtype=bool)
         mis_flag = np.zeros(len(grid), dtype=bool)
         lag_val = np.zeros(len(grid))
+        best_lag = np.full(len(grid), np.nan)
+        corr_best = np.full(len(grid), np.nan)
+        corr_zero = np.full(len(grid), np.nan)
         for end in range(W + L, len(grid), th.check_every_s):
             a = v_gps[end - W:end]
             if gap[end - W:end].any():
@@ -182,16 +199,22 @@ def detect(day: pd.DataFrame, th: Thresholds | None = None) -> pd.DataFrame:
             corr = np.where(denom > 0, (b_c @ a_c) / np.maximum(denom, 1e-9), 0)
             best = int(np.argmax(corr))
             sl = slice(end, min(end + th.check_every_s, len(grid)))
+            best_lag[sl], corr_best[sl], corr_zero[sl] = lags[best], corr[best], corr[0]
             if lags[best] >= th.lag_min_s and corr[best] >= th.lag_correlation and corr[best] - corr[0] >= th.lag_gain:
                 lag_flag[sl], lag_val[sl] = True, lags[best]
             elif corr.max() < th.mismatch_correlation:
                 mis_flag[sl] = True
         g = np.clip(np.searchsorted(grid, t, side="right") - 1, 0, len(grid) - 1)
         out["lag"], value["lag"], out["mismatch"] = lag_flag[g], lag_val[g], mis_flag[g]
+        signals.update({"best_lag_s": best_lag[g], "corr_best": corr_best[g], "corr_zero": corr_zero[g]})
+    else:
+        signals.update({k: np.full(n, np.nan) for k in ("best_lag_s", "corr_best", "corr_zero")})
 
     res = pd.DataFrame({f"rule_{r}": out[r] for r in RULES}, index=day.index)
     for r in ("hop", "frozen", "farther", "longer", "lag"):
         res[f"value_{r}"] = value[r]
+    for k, v in signals.items():
+        res[f"sig_{k}"] = v
     res["alarm"] = np.any([out[r] for r in RULES], axis=0)
     res["reason"] = ""
     for r in reversed(RULES):                                # the first rule in RULES wins
