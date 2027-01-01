@@ -1,0 +1,27 @@
+# Runs the tests and rebuilds a small dataset and the figures on every push.
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - run: pytest -v
+      - name: The dataset script and the figures still run
+        run: |
+          python scripts/generate_dataset.py --cars 2 --days 2 --hours 1 --out /tmp/gps.csv.gz
+          python scripts/make_figures.py
