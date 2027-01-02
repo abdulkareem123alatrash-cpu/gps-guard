@@ -11,7 +11,7 @@ The questions are the same as in my degree project: how manipulated sensor data 
 - [x] **Step 1:** simulator: realistic drives, GPS noise, harmless disturbances, seven attacks, a labelled dataset
 - [x] **Step 2:** rule-based detector: physics checks and GPS vs taximeter, evaluated on unseen cars
 - [x] **Step 3:** machine learning: 68 features, Random Forest vs Isolation Forest vs rules, at the same false-alarm budget
-- [ ] Step 4: live in TaxiFlow: alarms in traffic control, flagged receipts
+- [x] **Step 4:** live in TaxiFlow: an installable package, alarms in traffic control, receipts from the taximeter
 - [ ] Step 5: results page, write-up and final README
 
 ## Step 1: the simulator
@@ -213,6 +213,27 @@ The gap is smaller than in my degree project (97 % vs 45 %), because here every 
 - **A look into the future.** The speed comparison smoothed over a centred window and used the next second's position, a few seconds of the future that a live system doesn't have. Both now look only backwards, and a test guards it.
 - **A loophole in the scoring.** An alarm that never stopped could merge into one long episode that touched an attack and so count as "no false alarm". False alarms are now counted only outside attack windows, and the calibration also limits the share of normal time under alarm.
 
+## Step 4: live in TaxiFlow
+
+GPS Guard is now a Python package (`pip install` straight from GitHub) with a small live interface, `gpsguard.live.LiveDetector`. [TaxiFlow](https://github.com/abdulkareem123alatrash-cpu/taxiflow) uses it in its background round.
+
+```python
+from gpsguard.live import LiveDetector
+
+detector = LiveDetector("models/detectors.pkl")   # or LiveDetector() for the rules only
+verdict = detector.check(reports)   # the car's last ten minutes: t, lat, lon, speed_kmh, accuracy_m, odometer_m
+if verdict and verdict.alarm:
+    print(verdict.reason, verdict.source)         # "GPS hoppade 1980 m som bilen inte körde", "regler"
+```
+
+- **The same detectors as in steps 2 and 3**, at the thresholds chosen there: the rules always, and the Random Forest when a trained model is given (the combined detector: rules or forest).
+- **Only the last few seconds count.** The detectors look at ten minutes of history, but an alarm is raised only if something fired in the last 8 seconds, so an old jump doesn't keep the alarm on.
+- **A reason a person can act on**, in Swedish, taken from the most telling rule that fired.
+- **No verdict without enough data:** fewer than 10 reports, under two minutes of history, or no taximeter reading.
+- **Fast enough:** one check of ten minutes of reports takes about 10 ms with the rules and 30 ms with the model.
+
+In TaxiFlow, a 15-minute live run with 8 simulated cars, 2 of them cheating, gave alarms for both cheating cars and none for the six honest ones. All 3 of the cheaters’ customer trips were marked, and none of the 13 honest trips. Rides now take their distance from the taximeter, not the phone.
+
 ## Try it
 
 ```cmd
@@ -240,10 +261,11 @@ gpsguard/
 ├── features.py   68 features per report, from the past only
 ├── ml.py         Random Forest, Isolation Forest, fair calibration, leakage check
 ├── evaluate.py   honest scoring, the strength experiment
+├── live.py       LiveDetector: checks one car's recent reports in a running system
 └── plots.py      the figures in docs/figures/
 scripts/          generate_dataset.py, make_figures.py, evaluate_rules.py, train_ml.py
 results/          rules.json, rules_sweep.csv, ml.json, ml_sweep.csv
-tests/            pytest: driving physics, noise, attacks, rules, features (no peeking ahead), scoring
+tests/            pytest: driving physics, noise, attacks, rules, features (no peeking ahead), scoring, live checks
 ```
 
 ## Design decisions

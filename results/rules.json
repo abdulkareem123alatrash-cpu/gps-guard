@@ -24,7 +24,7 @@
     "moving_std_mps": 1.5,
     "check_every_s": 10
   },
-  "test_hours": 258.6,
+  "test_hours": 258.5,
   "test_attacks": 134,
   "caught_share": 0.9403,
   "false_alarms_per_hour": 0.0155,
@@ -32,7 +32,7 @@
     "outage": 3,
     "multipath": 1
   },
-  "clean_hours": 258.6,
+  "clean_hours": 258.5,
   "clean_false_alarms_per_hour": 0.0155,
   "clean_false_alarms": 4,
   "median_delay_s": 12.0,
@@ -45,7 +45,7 @@
     "freeze": {
       "attacks": 20,
       "caught": 1.0,
-      "median_delay_s": 14.1
+      "median_delay_s": 14.2
     },
     "inflate": {
       "attacks": 15,
@@ -70,7 +70,7 @@
     "time_shift": {
       "attacks": 24,
       "caught": 0.958,
-      "median_delay_s": 17.9
+      "median_delay_s": 28.4
     }
   },
   "per_tool": {
@@ -104,15 +104,15 @@
     }
   },
   "rules_in_caught_attacks": {
-    "hop": 104,
+    "hop": 103,
     "frozen": 10,
-    "tool": 81,
-    "farther": 96,
+    "tool": 80,
+    "farther": 95,
     "longer": 86,
-    "still": 30,
+    "still": 29,
     "lag": 23,
     "mismatch": 59
   },
-  "report_precision": 0.691,
+  "report_precision": 0.697,
   "report_recall": 0.706
 }
