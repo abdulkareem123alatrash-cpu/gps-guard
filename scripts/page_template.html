@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GPS Guard – results</title>
+<meta name="description" content="Detecting spoofed GPS in a taxi system: rules and machine learning, evaluated on cars the models never saw, and running live in TaxiFlow.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;0,8..60,700;1,8..60,400&display=swap" rel="stylesheet">
+<style>
+:root {
+  color-scheme: light;
+  --paper: #f4f5f1;
+  --panel: #ffffff;
+  --ink: #17212b;
+  --muted: #5b6670;
+  --rule: #d9ddd6;
+  --grid: #e6e9e3;
+  --truth: #8e979e;
+  --spoof: #c4381b;
+  --series-1: #257de0;   /* rules + forest */
+  --series-2: #f47230;   /* rules */
+  --series-3: #00b894;   /* isolation forest */
+  --focus: #257de0;
+  --serif: "Source Serif 4", Georgia, "Times New Roman", serif;
+  --sans: "Archivo", "Helvetica Neue", Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --paper: #14191e;
+    --panel: #1b2127;
+    --ink: #e8ebe7;
+    --muted: #a0a9b0;
+    --rule: #2e363e;
+    --grid: #252c33;
+    --truth: #6f7a83;
+    --spoof: #f0684a;
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --series-3: #00a888;
+    --focus: #338ced;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 400 1.125rem/1.6 var(--serif); }
+a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+a:hover { text-decoration-thickness: 2px; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: 2px; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 28px; }
+.prose { max-width: 40rem; }
+h1, h2, h3 { font-weight: 700; line-height: 1.15; margin: 0; }
+h2 { font-size: 1.9rem; margin-bottom: .6rem; letter-spacing: -.01em; }
+h3 { font: 600 1rem/1.3 var(--sans); }
+p { margin: 0 0 1rem; }
+section { padding: 64px 0 24px; border-top: 1px solid var(--rule); }
+.lead { font-size: 1.25rem; }
+.small { font: 400 .9rem/1.5 var(--sans); color: var(--muted); }
+.num { font-family: var(--sans); font-variant-numeric: tabular-nums; }
+
+/* Header bar */
+.bar { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 22px 0 0;
+       font: 500 .95rem/1.4 var(--sans); }
+.bar .name { font-weight: 700; }
+.bar nav a { margin-left: 18px; color: var(--muted); text-decoration: none; }
+.bar nav a:hover { color: var(--ink); text-decoration: underline; }
+
+/* Hero: one real drive, replayed */
+.hero { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 48px; align-items: center;
+        padding: 48px 0 64px; }
+.hero h1 { font-size: clamp(2.3rem, 4.6vw, 3.6rem); letter-spacing: -.02em; margin-bottom: 1.2rem; }
+.hero .lead { max-width: 33rem; }
+.trace { background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; padding: 18px 20px 14px; }
+.trace svg { display: block; width: 100%; height: auto; }
+.meters { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 0 0 10px; font-family: var(--sans); }
+.meters div { border-left: 3px solid var(--rule); padding-left: 10px; }
+.meters .m-odo { border-color: var(--truth); }
+.meters .m-gps { border-color: var(--spoof); }
+.meters dt { font-size: .82rem; color: var(--muted); }
+.meters dd { margin: 0; font-size: 1.6rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.trace-foot .key { white-space: nowrap; }
+.trace-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 8px;
+              font: 400 .85rem/1.4 var(--sans); color: var(--muted); }
+.alarm-note { font: 600 .9rem/1.35 var(--sans); color: var(--spoof); min-height: 2.6em; margin: 6px 0 0; }
+button.replay { font: 500 .85rem var(--sans); color: var(--ink); background: transparent; border: 1px solid var(--rule);
+                border-radius: 4px; padding: 5px 12px; cursor: pointer; }
+button.replay:hover { border-color: var(--muted); }
+
+/* Results table */
+table { border-collapse: collapse; width: 100%; font-family: var(--sans); font-size: .98rem; }
+th, td { text-align: left; padding: 10px 14px 10px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+th { font-weight: 500; color: var(--muted); font-size: .85rem; }
+td.r, th.r { text-align: right; font-variant-numeric: tabular-nums; }
+tr.best td { font-weight: 700; }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; vertical-align: 1px; }
+.results-table { max-width: 760px; margin: 18px 0 8px; min-width: 520px; }
+.scroll { overflow-x: auto; }
+
+/* Strength curves */
+.legend { display: flex; flex-wrap: wrap; gap: 20px; margin: 18px 0 6px; font: 500 .92rem var(--sans); }
+.legend span { display: inline-flex; align-items: center; }
+.multiples { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px 28px; margin-top: 10px; }
+.panel h3 { margin-bottom: 2px; }
+.panel .unit { font: 400 .8rem var(--sans); color: var(--muted); margin: 0 0 4px; }
+.panel svg { display: block; width: 100%; height: auto; overflow: visible; }
+.panel text { font-family: var(--sans); font-size: 11px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+.panel .grid { stroke: var(--grid); stroke-width: 1; }
+.panel .base { stroke: var(--rule); stroke-width: 1; }
+.panel .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.panel .dot { stroke: var(--panel); stroke-width: 2; }
+.panel .hit { fill: transparent; cursor: default; }
+.panel-box { background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; padding: 14px 16px 10px; }
+.tip { position: fixed; z-index: 10; pointer-events: none; background: var(--ink); color: var(--paper);
+       font: 500 .82rem/1.45 var(--sans); padding: 8px 10px; border-radius: 4px; max-width: 240px; opacity: 0;
+       transition: opacity .08s; }
+.tip b { font-weight: 700; }
+details.table-view { margin: 18px 0 0; font-family: var(--sans); font-size: .92rem; }
+details.table-view summary { cursor: pointer; color: var(--muted); }
+details.table-view table { margin-top: 10px; font-size: .88rem; }
+
+/* Two-column notes */
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 40px; margin-top: 12px; }
+.pair .label { font: 600 .95rem var(--sans); margin-bottom: 4px; }
+.split { display: grid; grid-template-columns: auto 1fr; gap: 6px 18px; font-family: var(--sans); margin: 10px 0 14px;
+         align-items: baseline; }
+.split .v { font-size: 1.5rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* Live */
+figure { margin: 18px 0 0; }
+figure img { display: block; width: 100%; height: auto; border: 1px solid var(--rule); border-radius: 6px; }
+figcaption { font: 400 .88rem/1.5 var(--sans); color: var(--muted); margin-top: 8px; max-width: 46rem; }
+ul.facts { padding-left: 1.1rem; margin: 0 0 1rem; }
+ul.facts li { margin-bottom: .45rem; }
+
+footer { border-top: 1px solid var(--rule); margin-top: 48px; padding: 28px 0 56px; font: 400 .92rem/1.6 var(--sans);
+         color: var(--muted); }
+footer a { color: var(--ink); }
+
+@media (max-width: 900px) {
+  .hero, .pair { grid-template-columns: 1fr; gap: 32px; }
+  .multiples { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .wrap { padding: 0 18px; }
+  .multiples { grid-template-columns: 1fr; }
+  .bar nav a:first-child { margin-left: 0; }
+  .bar { flex-direction: column; gap: 4px; }
+  h2 { font-size: 1.55rem; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="bar">
+    <span class="name">GPS Guard</span>
+    <nav aria-label="Project links">
+      <a href="https://github.com/abdulkareem123alatrash-cpu/gps-guard">Code</a>
+      <a href="report.html">Report</a>
+      <a href="https://github.com/abdulkareem123alatrash-cpu/taxiflow">TaxiFlow</a>
+    </nav>
+  </header>
+
+  <div class="hero">
+    <div>
+      <h1>A taxi driver's phone can lie about where the car is. The taximeter can't.</h1>
+      <p class="lead">GPS Guard catches spoofed GPS by checking the phone against the car's own distance meter. Rules and a Random Forest together catch 99.3&nbsp;% of attacks on cars they never saw, at about one false alarm per 32 hours of driving. The detector now runs live in my taxi system, TaxiFlow.</p>
+      <p class="small">By Abdulkareem Alatrash, computer engineering student at Mid Sweden University. All data is simulated driving in Sundsvall.</p>
+    </div>
+    <div class="trace" role="img" aria-label="Replay of one simulated customer trip: the phone's GPS zigzags sideways, so after 88 seconds it has counted 1 134 m while the taximeter has counted 860 m, and the rules raise an alarm.">
+      <dl class="meters">
+        <div class="m-odo"><dt>Taximeter</dt><dd id="odo">0 m</dd></div>
+        <div class="m-gps"><dt>Phone GPS</dt><dd id="gps">0 m</dd></div>
+      </dl>
+      <svg id="trace" viewBox="0 0 440 300" aria-hidden="true"></svg>
+      <p class="alarm-note" id="alarm-note" aria-live="polite"></p>
+      <div class="trace-foot">
+        <span><span class="key"><span class="swatch" style="background:var(--truth)"></span>Where the car drove</span>
+          <span class="key" style="margin-left:12px"><span class="swatch" style="background:var(--spoof)"></span>What the phone said</span></span>
+        <button class="replay" type="button" id="replay">Replay</button>
+      </div>
+    </div>
+  </div>
+
+  <section id="results" aria-labelledby="h-results">
+    <div class="prose">
+      <h2 id="h-results">Rules and machine learning together catch 99.3&nbsp;% of attacks</h2>
+      <p>Seven kinds of attack, from a 5&nbsp;km teleport to a track that runs 10 seconds late, were mixed into 259 hours of test driving by six cars. Every detector had the same false-alarm budget, chosen on two other cars: at most 0.03 false alarms per hour. None of them could look better by raising more alarms.</p>
+    </div>
+    <div class="scroll"><table class="results-table">
+      <thead><tr><th>Detector</th><th class="r">Attacks caught</th><th class="r">False alarms per hour</th><th class="r">Median delay</th></tr></thead>
+      <tbody>
+        <tr><td>Rules: physics and taximeter checks</td><td class="r">94.0 %</td><td class="r">0.015</td><td class="r">12 s</td></tr>
+        <tr><td>Random Forest, 68 features</td><td class="r">99.3 %</td><td class="r">0.015</td><td class="r">10 s</td></tr>
+        <tr><td>Isolation Forest, never sees an attack</td><td class="r">47.8 %</td><td class="r">0.035</td><td class="r">82 s</td></tr>
+        <tr class="best"><td>Rules + Random Forest</td><td class="r">99.3 %</td><td class="r">0.031</td><td class="r">8 s</td></tr>
+      </tbody>
+    </table></div>
+    <p class="small">Test cars 7–12, 134 attacks. Cars 1–4 trained the models and cars 5–6 set the thresholds.</p>
+  </section>
+
+  <section id="strength" aria-labelledby="h-strength">
+    <div class="prose">
+      <h2 id="h-strength">Machine learning catches the careful attacks the rules miss</h2>
+      <p>Each attack was inserted 40 times at each strength, by a careful spoofing tool that reports believable accuracy and a smooth speed and eases in over 20–60 seconds. Adding the Random Forest lifts a 50&nbsp;m offset from 12&nbsp;% to 72&nbsp;% and a 5-second time shift from 5&nbsp;% to 100&nbsp;%. What stays out of reach sits inside ordinary GPS noise: 20&nbsp;m offsets and 5&nbsp;m zigzags.</p>
+    </div>
+    <div class="legend" aria-hidden="true">
+      <span><span class="swatch" style="background:var(--series-1)"></span>Rules + Random Forest</span>
+      <span><span class="swatch" style="background:var(--series-2)"></span>Rules</span>
+      <span><span class="swatch" style="background:var(--series-3)"></span>Isolation Forest</span>
+    </div>
+    <div class="multiples" id="multiples"></div>
+    <details class="table-view">
+      <summary>Show the numbers as a table</summary>
+      <div id="sweep-table" class="scroll"></div>
+    </details>
+  </section>
+
+  <section id="findings" aria-labelledby="h-findings">
+    <div class="prose">
+      <h2 id="h-findings">The model found a check I hadn't written</h2>
+    </div>
+    <div class="pair">
+      <div>
+        <p class="label">Reported speed against the taximeter</p>
+        <p>The Random Forest's strongest signal was the gap between the speed the phone reports and the speed the taximeter measures, over 30 seconds. A track that runs 5 seconds late reports the speed of 5 seconds ago, which differs from the taximeter by up to 9&nbsp;m/s when a car pulls away from a red light. My rules never compared the two. A model that points to a missing check is useful even if you end up writing the check as a rule.</p>
+      </div>
+      <div>
+        <p class="label">Leakage, as in my degree project</p>
+        <p>The same Random Forest, judged two ways:</p>
+        <div class="split">
+          <span class="v">0.998</span><span>average precision with random reports for training and test</span>
+          <span class="v">0.969</span><span>split by car, as every number on this page is</span>
+        </div>
+        <p>Neighbouring reports from the same drive are nearly identical, so a random split tests the model on drives it has already seen. My degree project found the same effect much larger: 97&nbsp;% against 45&nbsp;% for hydraulic valve monitoring.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="live" aria-labelledby="h-live">
+    <div class="prose">
+      <h2 id="h-live">Live in TaxiFlow, a cheating driver is flagged within seconds</h2>
+      <p>GPS Guard is a Python package with a small live interface. TaxiFlow, my taxi dispatch system, hands it the last ten minutes of every car a few times a minute. A check takes about 10&nbsp;ms, or 30&nbsp;ms with the model.</p>
+      <ul class="facts">
+        <li>15 minutes, 8 simulated cars, 2 of them cheating: alarms for both cheaters, none for the six honest cars.</li>
+        <li>All 3 customer trips by a cheating car were flagged, with a GPS route 55–87&nbsp;% longer than the taximeter's. None of the 13 honest trips were.</li>
+        <li>Receipts now take their distance from the taximeter, not from the phone.</li>
+      </ul>
+    </div>
+    <figure>
+      <img src="figures/taxiflow-live.png" width="1600" height="950" 
+           alt="TaxiFlow's traffic control: car 101 has a red GPS mark on the map, and a critical alarm says its GPS route is 219 % longer than the distance driven while it carries a customer.">
+      <figcaption>Traffic control in TaxiFlow. Car 101 carries a customer while its phone zigzags, so the alarm is critical. The map tiles are missing because the screenshot was taken offline.</figcaption>
+    </figure>
+  </section>
+
+  <section id="honesty" aria-labelledby="h-honesty">
+    <div class="prose">
+      <h2 id="h-honesty">Three mistakes I found in my own evaluation</h2>
+      <ul class="facts">
+        <li><b>The model learnt my simulator.</b> The careful tool first took its speed straight from noisy positions, and the Random Forest learnt to spot that artefact instead of spoofing. The tool now reports a smooth speed, and every number was rerun.</li>
+        <li><b>A look into the future.</b> A speed comparison used a centred window, a few seconds of the future that a live system doesn't have. Every feature now looks only backwards, and a test moves the future to check that nothing earlier changes.</li>
+        <li><b>A loophole in the scoring.</b> An alarm that never stopped could merge with an attack and count as no false alarm at all. False alarms are now counted only outside attacks, and the share of normal time under alarm is capped at 0.5&nbsp;%.</li>
+      </ul>
+      <p>The biggest limit is the data: it is simulated, and the attacks are my own models of what spoofing apps do. Before trusting GPS Guard in a real taxi company, I would run it silently on real drives for a few weeks and count its false alarms.</p>
+    </div>
+  </section>
+
+  <footer>
+    <p>Python, NumPy, pandas and scikit-learn. 68 tests. Code, data generator and every experiment: <a href="https://github.com/abdulkareem123alatrash-cpu/gps-guard">github.com/abdulkareem123alatrash-cpu/gps-guard</a>. The full write-up: <a href="report.html">report</a>.</p>
+  </footer>
+</div>
+
+<div class="tip" id="tip" role="tooltip"></div>
+
+<script>
+const HERO = __HERO__;
+const SWEEP = __SWEEP__;
+
+const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const NS = "http://www.w3.org/2000/svg";
+function svgEl(tag, attrs = {}, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+const fmtM = (m) => `${Math.round(m).toLocaleString("sv-SE")} m`;
+
+// ---------- Hero: replay of one real (simulated) drive ----------
+(function hero() {
+  const svg = document.getElementById("trace");
+  const pts = HERO.points;
+  // The drive runs mostly south to north: turn it to run left to right so it fills the box
+  const xs = pts.flatMap((p) => [p.ty, p.y]), ys = pts.flatMap((p) => [p.tx, p.x]);
+  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+  const W = 440, H = 300, pad = 14;
+  const s = Math.min((W - 2 * pad) / (maxX - minX), (H - 2 * pad) / (maxY - minY));
+  const ox = (W - s * (maxX - minX)) / 2, oy = (H - s * (maxY - minY)) / 2;
+  const X = (north) => ox + (north - minX) * s, Y = (east) => H - oy - (east - minY) * s;
+  const truth = pts.map((p) => [X(p.ty), Y(p.tx)]), shown = pts.map((p) => [X(p.y), Y(p.x)]);
+  const path = (arr) => "M" + arr.map((q) => q.map((v) => v.toFixed(1)).join(",")).join("L");
+
+  svgEl("path", { d: path(truth), fill: "none", stroke: "var(--truth)", "stroke-width": 5, "stroke-linecap": "round",
+                  "stroke-linejoin": "round", opacity: .35 }, svg);
+  const gpsLine = svgEl("path", { fill: "none", stroke: "var(--spoof)", "stroke-width": 2, "stroke-linejoin": "round",
+                                  "stroke-linecap": "round" }, svg);
+  const car = svgEl("circle", { r: 6, fill: "var(--ink)", stroke: "var(--panel)", "stroke-width": 2 }, svg);
+  const pin = svgEl("g", { opacity: 0 }, svg);
+  svgEl("circle", { r: 11, fill: "none", stroke: "var(--spoof)", "stroke-width": 2 }, pin);
+  const odoEl = document.getElementById("odo"), gpsEl = document.getElementById("gps"), note = document.getElementById("alarm-note");
+
+  // GPS distance counted from the start of the attack, as the rule does; taximeter the same
+  const start = pts.findIndex((p) => p.t >= 0);
+  const gpsAt = [0];
+  for (let i = 1; i < pts.length; i++) {
+    const d = i > start ? Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y) : 0;
+    gpsAt.push(gpsAt[i - 1] + d);
+  }
+  const alarmIdx = pts.findIndex((p) => p.t >= HERO.alarm_t);
+
+  function draw(i) {
+    gpsLine.setAttribute("d", path(shown.slice(0, i + 1)));
+    car.setAttribute("cx", truth[i][0]); car.setAttribute("cy", truth[i][1]);
+    const counting = i >= start;
+    const upto = Math.min(i, alarmIdx);
+    odoEl.textContent = fmtM(counting ? pts[upto].o - pts[start].o : 0);
+    gpsEl.textContent = fmtM(counting ? gpsAt[upto] : 0);
+    if (i >= alarmIdx) {
+      pin.setAttribute("transform", `translate(${shown[alarmIdx][0]},${shown[alarmIdx][1]})`);
+      pin.setAttribute("opacity", 1);
+      note.textContent = `Alarm after ${Math.round(HERO.alarm_t)} s, in TaxiFlow's Swedish: "${HERO.reason}"`;
+    } else {
+      pin.setAttribute("opacity", 0);
+      note.textContent = counting ? "The phone starts to zigzag…" : "An ordinary customer trip";
+    }
+  }
+  let timer = null;
+  function play() {
+    clearInterval(timer);
+    if (reduced) { draw(pts.length - 1); return; }
+    let i = 0;
+    timer = setInterval(() => { draw(i); if (++i >= pts.length) clearInterval(timer); }, 90);
+  }
+  document.getElementById("replay").addEventListener("click", play);
+  play();
+})();
+
+// ---------- Strength curves: small multiples ----------
+const SERIES = [
+  { key: "combined", name: "Rules + Random Forest", color: "var(--series-1)" },
+  { key: "rules", name: "Rules", color: "var(--series-2)" },
+  { key: "isolation", name: "Isolation Forest", color: "var(--series-3)" },
+];
+const KINDS = [
+  { key: "offset", title: "Offset", unit: "track moved by, m" },
+  { key: "inflate", title: "Zigzag", unit: "sideways swing, m" },
+  { key: "time_shift", title: "Time shift", unit: "track late by, s" },
+  { key: "drift", title: "Drift", unit: "slides away at, m/s" },
+  { key: "jump", title: "Jump", unit: "teleport, m" },
+  { key: "freeze", title: "Freeze", unit: "position stuck for, s" },
+];
+const tip = document.getElementById("tip");
+function showTip(evt, html) {
+  tip.innerHTML = html; tip.style.opacity = 1;
+  const r = tip.getBoundingClientRect();
+  let x = evt.clientX + 14, y = evt.clientY - r.height - 10;
+  if (x + r.width > innerWidth - 8) x = evt.clientX - r.width - 14;
+  if (y < 8) y = evt.clientY + 16;
+  tip.style.left = x + "px"; tip.style.top = y + "px";
+}
+function hideTip() { tip.style.opacity = 0; }
+const pct = (v) => `${Math.round(v * 100)} %`;
+const fmtS = (v) => (v < 1 ? v.toString().replace(".", ",") : v.toLocaleString("sv-SE"));
+
+(function multiples() {
+  const box = document.getElementById("multiples");
+  const W = 300, H = 170, L = 30, R = 8, T = 8, B = 24;
+  for (const k of KINDS) {
+    const d = SWEEP[k.key];
+    const panel = document.createElement("div");
+    panel.className = "panel panel-box";
+    panel.innerHTML = `<h3>${k.title}</h3><p class="unit">${k.unit}</p>`;
+    const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, role: "img",
+      "aria-label": `${k.title}: share of attacks caught at each strength` });
+    panel.appendChild(svg);
+    box.appendChild(panel);
+    const n = d.strength.length;
+    const X = (i) => L + (i * (W - L - R)) / (n - 1), Y = (v) => T + (1 - v) * (H - T - B);
+    for (const v of [0, .5, 1]) {
+      svgEl("line", { x1: L, x2: W - R, y1: Y(v), y2: Y(v), class: v === 0 ? "base" : "grid" }, svg);
+      svgEl("text", { x: L - 6, y: Y(v) + 4, "text-anchor": "end" }, svg).textContent = `${v * 100}%`;
+    }
+    d.strength.forEach((s, i) => {
+      svgEl("text", { x: X(i), y: H - 6, "text-anchor": "middle" }, svg).textContent = fmtS(s);
+    });
+    for (const sr of [...SERIES].reverse()) {
+      const vals = d[sr.key];
+      svgEl("path", { class: "line", stroke: sr.color,
+        d: "M" + vals.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join("L") }, svg);
+      vals.forEach((v, i) => svgEl("circle", { class: "dot", cx: X(i), cy: Y(v), r: 4, fill: sr.color }, svg));
+    }
+    // One hover target per strength, bigger than the marks
+    d.strength.forEach((s, i) => {
+      const hit = svgEl("rect", { class: "hit", x: X(i) - (W - L - R) / (2 * (n - 1)), y: T,
+        width: (W - L - R) / (n - 1), height: H - T - B, tabindex: 0,
+        "aria-label": `${k.title} ${fmtS(s)}: ` + SERIES.map((sr) => `${sr.name} ${pct(d[sr.key][i])}`).join(", ") }, svg);
+      const html = `<b>${k.title} ${fmtS(s)}</b> (${k.unit.split(",")[0]})<br>` +
+        SERIES.map((sr) => `${sr.name}: ${pct(d[sr.key][i])}`).join("<br>");
+      hit.addEventListener("mousemove", (e) => showTip(e, html));
+      hit.addEventListener("mouseleave", hideTip);
+      hit.addEventListener("focus", () => { const r = hit.getBoundingClientRect(); showTip({ clientX: r.right, clientY: r.top + 30 }, html); });
+      hit.addEventListener("blur", hideTip);
+    });
+  }
+  // Table view
+  const rows = KINDS.flatMap((k) => SWEEP[k.key].strength.map((s, i) =>
+    `<tr><td>${k.title}</td><td class="r">${fmtS(s)}</td><td>${k.unit.split(", ")[1]}</td>` +
+    SERIES.map((sr) => `<td class="r">${pct(SWEEP[k.key][sr.key][i])}</td>`).join("") + "</tr>"));
+  document.getElementById("sweep-table").innerHTML =
+    `<table><thead><tr><th>Attack</th><th class="r">Strength</th><th>Unit</th>` +
+    SERIES.map((sr) => `<th class="r">${sr.name}</th>`).join("") + `</tr></thead><tbody>${rows.join("")}</tbody></table>`;
+})();
+</script>
+</body>
+</html>

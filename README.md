@@ -4,6 +4,8 @@
 
 **Detecting spoofed GPS in a taxi system.** In [TaxiFlow](https://github.com/abdulkareem123alatrash-cpu/taxiflow), the distance on a receipt comes from the driver's phone GPS, and rides go to the car that *looks* nearest. A driver with a fake-location app could add kilometres to receipts or jump the queue for rides. GPS Guard simulates realistic taxi driving in Sundsvall, adds seven kinds of GPS spoofing, and, step by step, builds and honestly evaluates detectors that catch them without raising alarms for ordinary GPS noise.
 
+**[See the results page](https://abdulkareem123alatrash-cpu.github.io/gps-guard/)** for the findings at a glance, or read the **[report](docs/report.md)** for the whole project: method, results, mistakes and limits.
+
 The questions are the same as in my degree project: how manipulated sensor data affects a system, and how to detect it. Here they are asked in a new domain and answered in a running system.
 
 ## Roadmap
@@ -12,7 +14,7 @@ The questions are the same as in my degree project: how manipulated sensor data 
 - [x] **Step 2:** rule-based detector: physics checks and GPS vs taximeter, evaluated on unseen cars
 - [x] **Step 3:** machine learning: 68 features, Random Forest vs Isolation Forest vs rules, at the same false-alarm budget
 - [x] **Step 4:** live in TaxiFlow: an installable package, alarms in traffic control, receipts from the taximeter
-- [ ] Step 5: results page, write-up and final README
+- [x] **Step 5:** [results page](https://abdulkareem123alatrash-cpu.github.io/gps-guard/), [report](docs/report.md) and this README
 
 ## Step 1: the simulator
 
@@ -242,6 +244,7 @@ python scripts/generate_dataset.py
 python scripts/make_figures.py
 python scripts/evaluate_rules.py
 python scripts/train_ml.py
+python scripts/make_page.py
 pytest -q
 ```
 
@@ -263,9 +266,10 @@ gpsguard/
 ├── evaluate.py   honest scoring, the strength experiment
 ├── live.py       LiveDetector: checks one car's recent reports in a running system
 └── plots.py      the figures in docs/figures/
-scripts/          generate_dataset.py, make_figures.py, evaluate_rules.py, train_ml.py
+scripts/          generate_dataset.py, make_figures.py, evaluate_rules.py, train_ml.py, make_page.py
+docs/             index.html (the results page), report.md, figures/
 results/          rules.json, rules_sweep.csv, ml.json, ml_sweep.csv
-tests/            pytest: driving physics, noise, attacks, rules, features (no peeking ahead), scoring, live checks
+tests/            pytest: driving physics, noise, attacks, rules, features (no peeking ahead), scoring, live checks, the results page
 ```
 
 ## Design decisions
